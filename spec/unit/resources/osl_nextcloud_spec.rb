@@ -121,6 +121,7 @@ describe 'nextcloud-test::default' do
             )
           end
 
+          stub_nextcloud_selinux(nc)
           content = StringIO.new "#{nc_checksum}  nextcloud-#{nc_version}.tar.bz2"
           allow(URI).to receive(:open).and_return(content)
           allow(Net::HTTP).to receive(:get).and_return(github_releases.to_json)
@@ -210,53 +211,26 @@ describe 'nextcloud-test::default' do
           )
         end
 
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_d}(/.*)?").with(secontext: 'httpd_sys_rw_content_t')
-        end
+        fcontext_rules = nextcloud_fcontext_specs(nc)
 
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_v}/config(/.*)?").with(secontext: 'httpd_sys_rw_content_t')
-        end
+        fcontext_rules.each do |f|
+          it do
+            is_expected.to run_execute("nextcloud: fcontext #{f}").with(
+              command: "semanage fcontext -a -t httpd_sys_rw_content_t '#{f}'"
+            )
+          end
 
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_v}/apps(/.*)?").with(secontext: 'httpd_sys_rw_content_t')
-        end
-
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_v}/.htaccess").with(secontext: 'httpd_sys_rw_content_t')
-        end
-
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_v}/.user.ini").with(secontext: 'httpd_sys_rw_content_t')
-        end
-
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc_v}/3rdparty/aws/aws-sdk-php/src/data/logs(/.*)?").with(
-            secontext: 'httpd_sys_rw_content_t'
-          )
-        end
-
-        it do
-          is_expected.to manage_selinux_fcontext("#{nc}/custom_apps(/.*)?").with(secontext: 'httpd_sys_rw_content_t')
-        end
-
-        [
-          "#{nc_d}(/.*)?",
-          "#{nc_v}/config(/.*)?",
-          "#{nc_v}/apps(/.*)?",
-          "#{nc_v}/.htaccess",
-          "#{nc_v}/.user.ini",
-          "#{nc_v}/3rdparty/aws/aws-sdk-php/src/data/logs(/.*)?",
-          "#{nc}/custom_apps(/.*)?",
-        ].each do |f|
-          it { expect(chef_run.selinux_fcontext(f)).to notify('execute[nextcloud: restorecon]').to(:run) }
+          it { expect(chef_run.execute("nextcloud: fcontext #{f}")).to notify('execute[nextcloud: restorecon]').to(:run) }
         end
 
         it do
           is_expected.to nothing_execute('nextcloud: restorecon').with(
-            command: "restorecon -R #{nc}"
+            command: "restorecon -iR -T 0 #{nc_v}/config #{nc_v}/apps #{nc_v}/.htaccess #{nc_v}/.user.ini " \
+                     "#{nc_v}/3rdparty/aws/aws-sdk-php/src/data/logs && restorecon -i #{nc_d} #{nc}/custom_apps"
           )
         end
+
+        it { expect(chef_run.ruby_block('ark_notifies')).to notify('execute[nextcloud: restorecon]').to(:run).immediately }
 
         %w(
           httpd_can_network_connect
@@ -579,6 +553,20 @@ describe 'nextcloud-test::default' do
 
         it { is_expected.to create_directory(nc_theming).with(owner: 'apache', group: 'apache', recursive: true) }
 
+        context 'fcontext rules already registered' do
+          before { stub_nextcloud_selinux(nc, registered: true) }
+          cached(:chef_run) { runner.converge(described_recipe) }
+
+          it { is_expected.to_not run_execute("nextcloud: fcontext #{nc}/data(/.*)?") }
+        end
+
+        context 'SELinux disabled' do
+          before { stub_nextcloud_selinux(nc, mode: 'Disabled') }
+          cached(:chef_run) { runner.converge(described_recipe) }
+
+          it { is_expected.to_not run_execute("nextcloud: fcontext #{nc}/data(/.*)?") }
+        end
+
         context 'not behind a load balancer' do
           cached(:chef_run) do
             runner.node.override['nextcloud_behind_lb'] = false
@@ -605,6 +593,7 @@ describe 'nextcloud-test::default' do
         before do
           allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:nextcloud_trusted_domain?).and_return(true)
           allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:can_install?).and_return(false)
+          stub_nextcloud_selinux(nc)
           allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:osl_nextcloud_config).and_return(occ_config)
           allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to \
             receive(:osl_nextcloud_apps).and_return(JSON.parse(occ_apps_installed))
@@ -683,6 +672,7 @@ describe 'nextcloud-test::migrate' do
   before do
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:nextcloud_trusted_domain?).and_return(true)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:can_install?).and_return(false)
+    stub_nextcloud_selinux(nc)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:osl_nextcloud_config).and_return(occ_config)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:osl_nextcloud_apps).and_return(occ_apps)
     content = StringIO.new "#{nc_checksum}  nextcloud-#{nc_version}.tar.bz2"
@@ -770,6 +760,7 @@ describe 'nextcloud-test::upgrade' do
       'password_salt' => 'il4t2Kt3sJT+y7R5T3STtlDBgZy/S6',
       'secret' => 'aG7+wjGIP0FOQOAgJgsHoeGnAibLN60Cyy14TuYWDZxrZlfg',
     }
+    stub_nextcloud_selinux(nc)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:nextcloud_trusted_domain?).and_return(true)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:osl_nextcloud_config).and_return(occ_config)
     allow_any_instance_of(OSLNextcloud::Cookbook::Helpers).to receive(:osl_nextcloud_apps).and_return(JSON.parse('{"enabled":{},"disabled":{}}'))
