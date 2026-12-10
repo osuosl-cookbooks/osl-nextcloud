@@ -26,7 +26,10 @@ upgrades between Nextcloud versions, and adopting an existing (imported) databas
   workers recover from a MySQL failover; `occ` and cron keep the CLI default) and
   reloads it when PHP configuration changes
 - `osl-repos` — EPEL (and Alma) repositories
-- `osl-selinux` — SELinux contexts and booleans
+- `osl-selinux` — SELinux contexts and booleans; the resource registers version-independent
+  `httpd_sys_rw_content_t` rules (`nextcloud-[0-9.]+/config`, `apps` and so on) with `semanage`,
+  so an upgrade adds none, and relabels only those paths of the current version, never the
+  whole tree
 - `osl-valkey` (>= 2.0.0) — the `valkey@nextcloud` cache instance
 
 ## Attributes

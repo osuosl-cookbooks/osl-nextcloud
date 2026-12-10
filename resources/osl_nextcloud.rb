@@ -115,43 +115,36 @@ action :create do
   # maintenance:install, which would clobber an externally-imported database.
   migrate_mode = !!(new_resource.instance_id && new_resource.password_salt && new_resource.secret)
 
-  selinux_fcontext "#{nextcloud_data}(/.*)?" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
+  # Version-independent rules: a bump registers nothing, so restorecon's digest skip holds.
+  fcontext_type = 'httpd_sys_rw_content_t'
+  fcontext_version_dir = "#{nextcloud_dir}/nextcloud-[0-9.]+"
+  fcontext_rules = [
+    "#{nextcloud_data}(/.*)?",
+    "#{nextcloud_dir}/custom_apps(/.*)?",
+    "#{fcontext_version_dir}/config(/.*)?",
+    "#{fcontext_version_dir}/apps(/.*)?",
+    "#{fcontext_version_dir}/.htaccess",
+    "#{fcontext_version_dir}/.user.ini",
+    "#{fcontext_version_dir}/3rdparty/aws/aws-sdk-php/src/data/logs(/.*)?",
+  ]
+
+  fcontext_rules.each do |spec|
+    execute "nextcloud: fcontext #{spec}" do
+      command "semanage fcontext -a -t #{fcontext_type} '#{spec}'"
+      only_if { osl_nextcloud_selinux_enabled? }
+      not_if { osl_nextcloud_fcontext?(spec, fcontext_type) }
+      notifies :run, 'execute[nextcloud: restorecon]'
+    end
   end
 
-  selinux_fcontext "#{nextcloud_webroot_versioned}/config(/.*)?" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
-  end
-
-  selinux_fcontext "#{nextcloud_webroot_versioned}/apps(/.*)?" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
-  end
-
-  selinux_fcontext "#{nextcloud_dir}/custom_apps(/.*)?" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
-  end
-
-  selinux_fcontext "#{nextcloud_webroot_versioned}/.htaccess" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
-  end
-
-  selinux_fcontext "#{nextcloud_webroot_versioned}/.user.ini" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
-  end
-
-  selinux_fcontext "#{nextcloud_webroot_versioned}/3rdparty/aws/aws-sdk-php/src/data/logs(/.*)?" do
-    secontext 'httpd_sys_rw_content_t'
-    notifies :run, 'execute[nextcloud: restorecon]'
+  # Only the paths the rules cover: a recursive walk of the whole tree timed out chef runs.
+  relabel_paths = %w(config apps .htaccess .user.ini 3rdparty/aws/aws-sdk-php/src/data/logs).map do |path|
+    "#{nextcloud_webroot_versioned}/#{path}"
   end
 
   execute 'nextcloud: restorecon' do
-    command "restorecon -R #{nextcloud_dir}"
+    command "restorecon -iR -T 0 #{relabel_paths.join(' ')} && " \
+            "restorecon -i #{nextcloud_data} #{nextcloud_dir}/custom_apps"
     action :nothing
   end
 
@@ -185,6 +178,7 @@ action :create do
     block do
       Chef::Log.info('Notifying other resources from ark[nextcloud]')
     end
+    notifies :run, 'execute[nextcloud: restorecon]', :immediately
     notifies :create, "remote_file[#{nextcloud_webroot}/config/config.php]", :immediately
     notifies :run, 'execute[fix-nextcloud-owner]', :immediately
     notifies :run, 'execute[disable-nextcloud-crontab]', :immediately

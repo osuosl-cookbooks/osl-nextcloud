@@ -101,6 +101,19 @@ module OSLNextcloud
         cmd.stdout.split("\n").map(&:strip).include?(domain)
       end
 
+      # False only when SELinux is disabled; permissive and enforcing both need the rules
+      def osl_nextcloud_selinux_enabled?
+        shell_out('getenforce').stdout.strip.casecmp('disabled') != 0
+      end
+
+      # True when a local fcontext rule for spec already carries the given type
+      def osl_nextcloud_fcontext?(spec, type)
+        shell_out('semanage fcontext -l -C -n').stdout.each_line.any? do |line|
+          fields = line.split
+          fields.first == spec && fields.last.to_s.split(':')[2] == type
+        end
+      end
+
       def osl_nextcloud_php_packages
         %w(
           bcmath

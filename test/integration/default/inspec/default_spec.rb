@@ -250,3 +250,28 @@ control 'osl_nextcloud' do
     its('stdout.to_i') { should be > 0 }
   end
 end
+
+control 'osl_nextcloud_selinux' do
+  only_if('SELinux is disabled') { command('getenforce').stdout.strip != 'Disabled' }
+
+  nc = '/var/www/nextcloud.example.com'
+  # Version-independent rules: any version resolves to the writable type
+  %w(config/config.php apps/files/appinfo/info.xml .htaccess .user.ini).each do |f|
+    describe command "matchpathcon #{nc}/nextcloud-99.0.0/#{f}" do
+      its('stdout') { should match(/httpd_sys_rw_content_t/) }
+    end
+  end
+
+  describe command "matchpathcon #{nc}/data/example.txt" do
+    its('stdout') { should match(/httpd_sys_rw_content_t/) }
+  end
+
+  # The nextcloud symlink and the rest of the tree keep the read-only type
+  describe command "matchpathcon #{nc}/nextcloud" do
+    its('stdout') { should match(/httpd_sys_content_t/) }
+  end
+
+  describe command "matchpathcon #{nc}/nextcloud-99.0.0/index.php" do
+    its('stdout') { should match(/httpd_sys_content_t/) }
+  end
+end
