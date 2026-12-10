@@ -2,6 +2,10 @@
 
 This file is used to list changes made in each version of the osl-nextcloud cookbook.
 
+4.0.2 (2026-12-10)
+------------------
+- Keep SELinux relabels from timing out chef runs
+
 4.0.1 (2026-10-09)
 ------------------
 - Give Nextcloud's php-fpm the web-only MySQL read timeout
